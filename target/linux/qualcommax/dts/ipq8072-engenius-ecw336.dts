@@ -40,8 +40,11 @@
  *
  * LEDs: the dtsi's gpio-leds on GPIO 54/55/56 are deleted below — those are
  * the siblings' LEDs and appear nowhere in this board's DTB. All five of this
- * board's LEDs hang off the IPQ807x LEDC block (ledc@191e000, "qti,ledc",
- * GPIO 18/19/20 = clk/data/clr), driven by kmod-leds-ipq-ledc.
+ * board's LEDs hang off the IPQ807x LEDC block over a serial clk/data/clr
+ * interface (GPIO 18/19/20 = led0/led1/led2), driven by the mainline-track
+ * LEDS_IPQ controller ("qcom,ipq8074-ledc"), adopted from OpenWrt PR #27060
+ * (Qingfang Deng / LGA1150). An earlier revision of this board shipped a
+ * hand-ported out-of-tree "qti,ledc" driver; this uses the shared upstream one.
  *
  * Other board pins seen in the stock DTB and not yet used: dc_det GPIO 64,
  * 802.3at class detect GPIO 66, AQR PHY interrupt GPIO 67.
@@ -90,54 +93,60 @@
 };
 
 /*
- * All five LEDs hang off the IPQ807x LEDC block over a serial clk/data/clr
- * interface, not off GPIOs. Every value here is the vendor's own, read out of
- * the DTB the stock firmware boots (ledc@191e000): the twelve TCSR register
- * values, the blink indices (which are the LEDs' bit positions in CG6, in the
- * order power, lan, 2.4G, 5G, 6G) and the single LED-index/blink-source pair.
- * Pin functions led0/led1/led2 on GPIO 18/19/20 exist in mainline's
- * pinctrl-ipq8074, so the vendor's pinmux carries over unchanged.
+ * The five LEDs are a serial shift-register chain on the LEDC: GPIO18=clock
+ * (led0), GPIO19=data (led1), GPIO20=/CLR strobe (led2). The controller node
+ * itself (register window 0x0193e040, the TCSR AHB clock) lives in the SoC
+ * dtsi via PR #27060's patch 0923; the serial timing below is the stock FIT's
+ * own configuration as decoded in that PR's migration guide — 16-slot frame,
+ * 2 MHz shift clock (PCNOC/50), 16 ms frame interval, active-low strobe in
+ * slot 0, matching the vendor CG0=0x00320193 / CG8=0x007d0820 registers.
+ *
+ * Slot assignment: only slot 14 = power is externally anchored (it is the
+ * second entry of the stock blink-index list <15 14 13 12 11>, which the
+ * migration guide identifies as pwr_led). The lan/wlan slots are the
+ * remaining members of that list; their mapping to physical lamps is a
+ * best guess carried from the stock order and is NOT yet confirmed on
+ * hardware (that needs eyes on the unit). No colour is recorded in the
+ * firmware, so none is claimed. The boot/status aliases ride the one
+ * confirmed slot.
  */
-&soc {
-	ledc: ledc@191e000 {
-		compatible = "qti,ledc";
-		reg = <0x191e000 0x20070>;
-		reg-names = "ledc_base_addr";
+&ledc {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&ledc_pins>;
 
-		qti,tcsr_ledc_values = <0x320193 0x0 0x0 0x0 0x0 0xffffffff
-					0xffff7fff 0xffffffff 0x7d0820 0x0
-					0x10482094 0x3ffffe1>;
-		qti,ledc_blink_indices_cnt = <5>;
-		qti,ledc_blink_indices = <0xf 0xe 0xd 0xc 0xb>;
-		qti,ledc_blink_idx_src_pair = <5 20>;
+	qcom,serial-clock-pin = <0>;		/* led0 / GPIO18 */
+	qcom,serial-data-pin = <1>;		/* led1 / GPIO19 */
+	qcom,serial-strobe-pin = <2>;		/* led2 / GPIO20 = /CLR */
+	qcom,serial-strobe-slot = <0>;
+	qcom,serial-strobe-active-low;
+	qcom,serial-shift-bits = <16>;
+	qcom,serial-clock-hz = <2000000>;
+	qcom,serial-frame-interval-us = <16000>;
 
-		pinctrl-0 = <&ledc_pins>;
-		pinctrl-names = "default";
+	led_pwr: led@e {		/* slot 14 — confirmed power/status */
+		reg = <14>;
+		label = "ecw336:pwr";
+	};
 
-		/*
-		 * Labels mirror the vendor's own LED names (pwr_led, lan_led,
-		 * wlan_{2g,5g,6g}_led); the physical colours are not recorded
-		 * anywhere in the firmware, so function/color are not claimed.
-		 */
-		led_pwr: led-0 {
-			label = "ecw336:pwr";
-		};
+	led_wlan6g: led@f {		/* slot 15 — provisional */
+		reg = <15>;
+		label = "ecw336:wlan6g";
+	};
 
-		led_lan: led-1 {
-			label = "ecw336:lan";
-		};
+	led_lan: led@d {		/* slot 13 — provisional */
+		reg = <13>;
+		label = "ecw336:lan";
+	};
 
-		led_wlan2g: led-2 {
-			label = "ecw336:wlan2g";
-		};
+	led_wlan2g: led@c {		/* slot 12 — provisional */
+		reg = <12>;
+		label = "ecw336:wlan2g";
+	};
 
-		led_wlan5g: led-3 {
-			label = "ecw336:wlan5g";
-		};
-
-		led_wlan6g: led-4 {
-			label = "ecw336:wlan6g";
-		};
+	led_wlan5g: led@b {		/* slot 11 — provisional */
+		reg = <11>;
+		label = "ecw336:wlan5g";
 	};
 };
 
